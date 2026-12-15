@@ -62,17 +62,27 @@ for (y, m) in [(2026, 10), (2026, 11)]:
                 elif r > s + 0.1: stav = 'omluven'
                 elif r > s: stav = 'pozdě'
                 uid += 1
-                DOCH.append([d.isoformat(), cast, wid, stav, hod if stav in ('přítomen', 'pozdě') else 0, poz, str(uid)])
+                DOCH.append([d.isoformat(), cast, wid, stav, hod if stav in ('přítomen', 'pozdě') else 0, poz, 'SIM-' + str(uid)])
+
+# 27.–29. 11. jsou skutečné směny v demo Sinchi (DemoSinch.gs) → simulovanou docházku pro ně mažeme
+SINCH_DNY = ('2026-11-27', '2026-11-28', '2026-11-29')
+DOCH = [r for r in DOCH if r[0] not in SINCH_DNY]
 
 # Report recenzí: jeden za směnu, ne každá směna ho pošle
 RECENZE = []
 smeny = sorted({(r[0], r[1]) for r in DOCH})
 for (den, cast) in smeny:
+    if den in SINCH_DNY: continue
     if random.random() < 0.65:
         osl = random.choice([5, 8, 12, 15, 20, 26, 31, 42])
         d = datetime.date.fromisoformat(den)
         ts = datetime.datetime(d.year, d.month, d.day, 14 if cast == 'ranní' else 20, random.randint(0, 59))
         RECENZE.append([ts, d, cast, osl, max(0, osl // random.choice([4, 5, 6])), ''])
+# reporty za směny, které jsou v demo Sinchi (body se přidělí až po stažení docházky)
+for den, cast, osl, zis in [('2026-11-27', 'ranní', 18, 4), ('2026-11-27', 'odpolední', 27, 6), ('2026-11-28', 'ranní', 33, 7),
+                            ('2026-11-28', 'odpolední', 41, 9), ('2026-11-29', 'ranní', 12, 2), ('2026-11-29', 'odpolední', 25, 5)]:
+    d = datetime.date.fromisoformat(den)
+    RECENZE.append([datetime.datetime(d.year, d.month, d.day, 14 if cast == 'ranní' else 20, 10), d, cast, osl, zis, 'směna v demo Sinchi'])
 # jeden duplicitní report a jeden na směnu, kde nikdo nebyl (ukázka listu Neznámí)
 RECENZE.append([RECENZE[0][0] + datetime.timedelta(minutes=5), RECENZE[0][1], RECENZE[0][2], 9, 2, 'omylem podruhé'])
 RECENZE.append([datetime.datetime(2026, 11, 30, 21, 0), datetime.date(2026, 11, 30), 'odpolední', 10, 3, 'směna neuzavřená'])

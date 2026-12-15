@@ -85,7 +85,7 @@ function stahnoutDochazku(m) {
 
   var raw = [], page = 1, limit = 100, starsi = 0;
   while (page <= 200) {
-    var url = base + '/api/v2/attendance?with=Position&sort=id&direction=desc&limit=' + limit + '&page=' + page;
+    var url = base + '/api/v2/attendance?with=Position,Position__Shift&sort=id&direction=desc&limit=' + limit + '&page=' + page;
     var res = UrlFetchApp.fetch(url, { headers: { Authorization: 'apikey ' + key }, muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) throw new Error('Sinch API ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
     var j = JSON.parse(res.getContentText());
@@ -105,7 +105,6 @@ function stahnoutDochazku(m) {
   }
   var rows = prevedAttendance(raw, m, cfg, tz);
   ulozDochazku_(ss, m, rows);
-  cfg = null;
   oznam_('Docházka ' + m + ': ' + rows.length + ' záznamů kustodů. Teď spusť „Přepočítat body“.');
 }
 
@@ -119,7 +118,7 @@ function prevedAttendance(raw, m, cfg, tz) {
     if (!p.beginning) return;
     var zac = new Date(p.beginning);
     if (Number(Utilities.formatDate(zac, tz, 'yyyyMM')) !== m) return;
-    var nazev = String(p.name || '') + ' ' + String((p.Profession && p.Profession.name) || '');
+    var nazev = String(p.name || '') + ' ' + String((p.Shift && p.Shift.name) || '') + ' ' + String((p.Profession && p.Profession.name) || '');
     if (!re.test(nazev)) return;
     var hod = Number(Utilities.formatDate(zac, tz, 'H'));
     out.push([
@@ -137,8 +136,9 @@ function prevedAttendance(raw, m, cfg, tz) {
 
 function ulozDochazku_(ss, m, rows) {
   var sh = ss.getSheetByName(SH.DOCHAZKA);
+  // Řádky z jiných měsíců zůstanou. Simulovaná demo data (ID účasti „SIM-…“) se nikdy nepřepisují.
   var stare = hodnoty_(sh).slice(1).filter(function (r) {
-    return r[0] !== '' && mesicZRetezce_(r[0]) !== m;
+    return r[0] !== '' && (mesicZRetezce_(r[0]) !== m || String(r[6]).indexOf('SIM-') === 0);
   });
   var vse = stare.concat(rows).sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
   zapis_(sh, vse, 7);
