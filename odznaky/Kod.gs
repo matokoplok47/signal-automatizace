@@ -321,7 +321,7 @@ function spocitej(v) {
       var n = Number(r[rOsl]) || 0, z = rZis >= 0 ? Number(r[rZis]) || 0 : null;
       var b = pasmo(v.pasmaRecenze, n);
       kdo.forEach(function (id) {
-        pridej(id, d, 'Recenze', b, 'Report recenzí', cast + ' směna: ' + n + ' oslovených' + (z !== null ? ', ' + z + ' recenzí' : '') + ', na směně ' + kdo.length + ' lidí');
+        pridej(id, d, 'Recenze', b, 'Report recenzí', cast + ' směna: ' + n + ' oslovených' + (z !== null ? ', ' + z + (z === 1 ? ' recenze' : z > 1 && z < 5 ? ' recenze' : ' recenzí') : '') + ', na směně ' + kdo.length + (kdo.length === 1 ? ' člověk' : kdo.length < 5 ? ' lidé' : ' lidí'));
       });
     });
   }
@@ -389,7 +389,11 @@ function spocitej(v) {
     });
   }
 
-  log.sort(function (a, b) { return (a[6] - b[6]) || (a[0] < b[0] ? -1 : 1); });
+  // Datum, pak kategorie a záznam (lidé ze stejné směny jsou pod sebou), pak ID
+  log.sort(function (a, b) {
+    return (a[6] - b[6]) || String(a[2]).localeCompare(String(b[2])) || String(a[5]).localeCompare(String(b[5])) ||
+      (String(a[0]) < String(b[0]) ? -1 : 1);
+  });
 
   // --- přehled: měsíční součet se stropem, kumulace, level
   var strop = Number(cfg['Měsíční strop (+/−)']) || 3;
@@ -517,7 +521,7 @@ function upravitVzhled(lehce) {
   }
 
   if ((sh = listy[SH.LOG])) {
-    sirky_(sh, [170, 80, 100, 60, 150, 320, 100, 80]);
+    sirky_(sh, [170, 80, 100, 60, 150, 420, 100, 80]);
     var body = sh.getRange(2, 4, Math.max(sh.getMaxRows() - 1, 1), 1).setHorizontalAlignment('center').setFontWeight('bold');
     sh.getRange(2, 7, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('d. m. yyyy');
     sh.setConditionalFormatRules([
