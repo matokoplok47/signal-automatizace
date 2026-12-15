@@ -99,3 +99,9 @@ function demoPripravitData() {
   }
   oznam_('Demo data připravená. Teď spusť demoZalozitSmeny.');
 }
+
+/** Stáhne docházku za listopad 2026 z demo Sinchu a přepočítá body (spusť z editoru). */
+function demoStahnoutAPrepocitat() {
+  stahnoutDochazku(202611);
+  prepocitat();
+}
