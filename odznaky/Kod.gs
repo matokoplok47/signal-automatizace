@@ -33,6 +33,7 @@ function onOpen() {
     .addItem('   Stáhnout docházku za vybraný měsíc…', 'stahnoutDochazkuDotaz')
     .addItem('   Převést vložený export do Docházky', 'prevestExport')
     .addItem('2. Přepočítat body', 'prepocitat')
+    .addItem('   Upravit vzhled tabulky', 'upravitVzhled')
     .addSeparator()
     .addItem('Vytvořit formuláře (jen jednou)', 'vytvoritFormulare')
     .addItem('Aktualizovat seznamy ve formulářích', 'aktualizovatSeznamy')
@@ -140,6 +141,7 @@ function ulozDochazku_(ss, m, rows) {
   var stare = hodnoty_(sh).slice(1).filter(function (r) {
     return r[0] !== '' && (mesicZRetezce_(r[0]) !== m || String(r[6]).indexOf('SIM-') === 0);
   });
+  stare = stare.map(function (r) { return r.slice(0, 7); }); // sloupec H (Jméno) je vzorec
   var vse = stare.concat(rows).sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
   zapis_(sh, vse, 7);
 }
@@ -202,11 +204,16 @@ function prepocitat() {
       mesic: function (d) { return Number(Utilities.formatDate(d, tz, 'yyyyMM')); }
     };
     var v = spocitej(vstup);
-    zapis_(ss.getSheetByName(SH.LOG), v.log, 7);
+    var jmena = {};
+    radky_(vstup.lide).rows.forEach(function (r) { jmena[String(r[0])] = r[1]; });
+    zapis_(ss.getSheetByName(SH.LOG), v.log.map(function (r) {
+      return [jmena[String(r[0])] || '?', r[1], r[2], r[3], r[4], r[5], r[6], r[0]];
+    }), 8);
     zapis_(ss.getSheetByName(SH.NEZNAMI), v.neznami, 4);
     zapis_(ss.getSheetByName(SH.PREHLED), v.prehled, v.prehled.length ? v.prehled[0].length : 1);
     zapis_(ss.getSheetByName(SH.ZMENY), v.zmeny, 4);
     cfg.nastav('Naposledy přepočteno', new Date());
+    try { upravitVzhled(true); } catch (e) { Logger.log('Vzhled: ' + e); }
   } finally {
     lock.releaseLock();
   }
@@ -408,28 +415,271 @@ function spocitej(v) {
   var Sx = radky_(v.sinchLevely);
   if (Sx.rows.length) {
     var ci = KATEGORIE.map(function (k) { return sloupec_(Sx.head, [k.toLowerCase() + ' v sinchu']); });
-    Sx.rows.forEach(function (r) { vSinchu[String(r[0])] = ci.map(function (i) { return i < 0 ? '' : r[i]; }); });
+    var cid = sloupec_(Sx.head, ['sinch id']); if (cid < 0) cid = 0;
+    Sx.rows.forEach(function (r) { vSinchu[String(r[cid])] = ci.map(function (i) { return i < 0 ? '' : r[i]; }); });
   }
   var prehled = [], zmeny = [];
   Object.keys(lide).sort(function (a, b) { return lide[a].jmeno.localeCompare(lide[b].jmeno); }).forEach(function (id) {
     var p = lide[id];
     if (p.odchod && p.odchod <= v.dnes) return;
-    var row = [id, p.jmeno];
+    var levely = [], body = [];
     var sinch = vSinchu[id] || ['', '', ''];
     KATEGORIE.forEach(function (kat, i) {
       var b = celkem[id + '|' + kat] || 0, l = level(b);
-      row.push(b, l);
+      levely.push(l); body.push(b);
       var s = sinch[i] === '' ? 0 : Number(sinch[i]);
-      if (l !== s) zmeny.push([id, p.jmeno, kat, s + ' → ' + l]);
+      if (l !== s) zmeny.push([p.jmeno, kat, s + ' → ' + l, id]);
     });
-    row = row.concat(sinch);
-    prehled.push(row);
+    // Pořadí sloupců: nejdřív to, co člověk hledá (jméno a levely), Sinch ID až na konci.
+    prehled.push([p.jmeno].concat(levely, body, sinch, [id]));
   });
-  var hlav = ['Sinch ID', 'Jméno'];
-  KATEGORIE.forEach(function (k) { hlav.push(k + ' body', k + ' level'); });
+  var hlav = ['Jméno'];
+  KATEGORIE.forEach(function (k) { hlav.push(k + ' level'); });
+  KATEGORIE.forEach(function (k) { hlav.push(k + ' body'); });
   KATEGORIE.forEach(function (k) { hlav.push(k + ' v Sinchu'); });
+  hlav.push('Sinch ID');
   prehled.unshift(hlav);
   return { log: log, neznami: neznami, prehled: prehled, zmeny: zmeny };
+}
+
+// ---------------------------------------------------------------- VZHLED
+// Černobílý styl podle Signal Grade. Barva = význam: levely, plus/mínus, žlutá = sem píšeš ty.
+// Spouští se z menu (Odznaky → Upravit vzhled) a v lehké verzi po každém přepočtu.
+
+var B = {
+  INK: '#111111', SEDA: '#6b6b6b', PAPIR: '#f4f4f2', CARA: '#dcdcdc', BILA: '#ffffff',
+  VSTUP: '#fff1c7', VSTUP_HLAV: '#f9dca4', PLUS: '#d6f0d4', MINUS: '#f9cfcf', POZOR: '#fbe3c4',
+  L0: '#eeeeee', L1: '#f1d3b6', L2: '#dfe3ea', L3: '#f6d96b'
+};
+var PORADI = ['Start', SH.PREHLED, SH.ZMENY, SH.NEZNAMI, SH.LOG, SH.DOCHAZKA, SH.LIDE, SH.PRAVIDLA];
+
+function upravitVzhled(lehce) {
+  lehce = lehce === true;
+  var ss = SpreadsheetApp.getActive();
+  var listy = {};
+  ss.getSheets().forEach(function (sh) { listy[sh.getName()] = sh; });
+
+  // Docházka: doplnit jména podle Lidé (sloupec H, jen pro čtení)
+  var jmena = {};
+  radky_(hodnoty_(listy[SH.LIDE])).rows.forEach(function (r) { jmena[String(r[0])] = r[1]; });
+  var doch = listy[SH.DOCHAZKA];
+  if (doch && doch.getLastRow() > 1) {
+    var ids = doch.getRange(2, 3, doch.getLastRow() - 1, 1).getValues();
+    doch.getRange(1, 8).setValue('Jméno');
+    doch.getRange(2, 8, ids.length, 1).setValues(ids.map(function (r) { return [r[0] === '' ? '' : (jmena[String(r[0])] || '?')]; }));
+  }
+
+  // Hlavičky listů, které plní skript (zapis_ hlavičku nepřepisuje)
+  hlavicka_(listy[SH.LOG], ['Jméno', 'Měsíc', 'Kategorie', 'Body', 'Zdroj', 'Detail', 'Datum', 'Sinch ID']);
+  hlavicka_(listy[SH.ZMENY], ['Jméno', 'Odznak', 'Level (Sinch → nový)', 'Sinch ID']);
+  hlavicka_(listy[SH.NEZNAMI], ['Zdroj', 'Hodnota', 'Datum', 'Co s tím']);
+
+  // Obecný styl tabulek
+  [[SH.PREHLED, 0], [SH.ZMENY, 0], [SH.NEZNAMI, 0], [SH.LOG, 0], [SH.DOCHAZKA, 0], [SH.LIDE, 1]].forEach(function (x) {
+    if (listy[x[0]]) styl_(listy[x[0]], x[1] === 1);
+  });
+
+  var sh;
+  if ((sh = listy[SH.PREHLED])) {
+    var n = Math.max(sh.getLastColumn(), 1), rows = Math.max(sh.getMaxRows() - 1, 1);
+    var head = sh.getRange(1, 1, 1, n).getValues()[0].map(normJmeno_);
+    var pravidla = [];
+    head.forEach(function (h, i) {
+      var col = sh.getRange(1, i + 1), data = sh.getRange(2, i + 1, rows, 1);
+      if (h.indexOf('level') > -1) {
+        col.setBackground(B.INK);
+        data.setHorizontalAlignment('center').setFontWeight('bold');
+        sh.setColumnWidth(i + 1, 120);
+        var L = data.getA1Notation().replace(/[0-9:].*$/, '');
+        // Vzorce bez oddělovačů argumentů, aby fungovaly v českém i anglickém nastavení tabulky
+        [['=' + L + '2&""="0"', B.L0], ['=' + L + '2&""="1"', B.L1], ['=' + L + '2&""="2"', B.L2], ['=N(' + L + '2)>=3', B.L3]].forEach(function (p) {
+          pravidla.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(p[0]).setBackground(p[1]).setRanges([data]).build());
+        });
+      } else if (h.indexOf('body') > -1) {
+        col.setBackground('#444444');
+        data.setHorizontalAlignment('center').setFontColor(B.SEDA);
+        sh.setColumnWidth(i + 1, 110);
+      } else if (h.indexOf('v sinchu') > -1) {
+        col.setBackground(B.VSTUP_HLAV).setFontColor(B.INK);
+        data.setBackground(B.VSTUP).setHorizontalAlignment('center');
+        sh.setColumnWidth(i + 1, 130);
+      } else if (h.indexOf('sinch id') > -1) {
+        col.setBackground('#8a8a8a');
+        data.setFontColor(B.SEDA).setHorizontalAlignment('center');
+        sh.setColumnWidth(i + 1, 90);
+      } else {
+        sh.setColumnWidth(i + 1, 200);
+        data.setFontWeight('bold');
+      }
+    });
+    sh.setFrozenColumns(1);
+    sh.setConditionalFormatRules(pravidla);
+  }
+
+  if ((sh = listy[SH.LOG])) {
+    sirky_(sh, [170, 80, 100, 60, 150, 320, 100, 80]);
+    var body = sh.getRange(2, 4, Math.max(sh.getMaxRows() - 1, 1), 1).setHorizontalAlignment('center').setFontWeight('bold');
+    sh.getRange(2, 7, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('d. m. yyyy');
+    sh.setConditionalFormatRules([
+      SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setBackground(B.PLUS).setRanges([body]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(0).setBackground(B.MINUS).setRanges([body]).build()
+    ]);
+  }
+
+  if ((sh = listy[SH.DOCHAZKA])) {
+    sirky_(sh, [100, 90, 80, 100, 70, 200, 120, 170]);
+    var max = Math.max(sh.getMaxRows() - 1, 1);
+    sh.getRange(2, 1, max, 1).setNumberFormat('d. m. yyyy');
+    var radky = sh.getRange(2, 1, max, 8);
+    sh.setConditionalFormatRules([
+      SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$D2="nepřišel"').setBackground(B.MINUS).setRanges([radky]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$D2="pozdě"').setBackground(B.POZOR).setRanges([radky]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$D2="omluven"').setFontColor('#9a9a9a').setRanges([radky]).build()
+    ]);
+  }
+
+  if ((sh = listy[SH.ZMENY])) {
+    sirky_(sh, [200, 110, 170, 90]);
+    sh.getRange(2, 3, Math.max(sh.getMaxRows() - 1, 1), 1).setFontWeight('bold').setHorizontalAlignment('center');
+  }
+  if ((sh = listy[SH.NEZNAMI])) {
+    sirky_(sh, [130, 220, 100, 420]);
+    sh.getRange(2, 4, Math.max(sh.getMaxRows() - 1, 1), 1).setWrap(true);
+  }
+  if ((sh = listy[SH.LIDE])) sirky_(sh, [90, 200, 240, 100, 100]);
+  if ((sh = listy[SH.PRAVIDLA])) {
+    sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).setBackground(B.INK).setFontColor(B.BILA).setFontWeight('bold');
+    sh.getRange(2, 2, Math.max(sh.getMaxRows() - 1, 1), 1).setBackground(B.VSTUP);
+    sh.setFrozenRows(1);
+  }
+
+  start_(ss, listy);
+
+  if (!lehce) {
+    // Barvy záložek, pořadí a skrytí vstupů z formulářů
+    var barvy = {};
+    barvy['Start'] = B.INK; barvy[SH.PREHLED] = B.INK; barvy[SH.ZMENY] = '#e8833a'; barvy[SH.NEZNAMI] = '#d64545';
+    barvy[SH.LOG] = '#9e9e9e'; barvy[SH.DOCHAZKA] = '#9e9e9e'; barvy[SH.LIDE] = '#f2c14e'; barvy[SH.PRAVIDLA] = '#f2c14e';
+    ss = SpreadsheetApp.getActive();
+    PORADI.forEach(function (nazev, i) {
+      var s = ss.getSheetByName(nazev); if (!s) return;
+      s.setTabColor(barvy[nazev]);
+      ss.setActiveSheet(s); ss.moveActiveSheet(i + 1);
+    });
+    ss.getSheets().forEach(function (s) { if (s.getName().indexOf('IN_') === 0) s.hideSheet(); });
+    ss.setActiveSheet(ss.getSheetByName('Start'));
+    oznam_('Vzhled upraven. Listy IN_… jsou skryté (Zobrazit → Skryté listy).');
+  }
+}
+
+function hlavicka_(sh, h) { if (sh) sh.getRange(1, 1, 1, h.length).setValues([h]); }
+function sirky_(sh, w) { w.forEach(function (x, i) { sh.setColumnWidth(i + 1, x); }); }
+
+function styl_(sh, vstup) {
+  var n = Math.max(sh.getLastColumn(), 1), max = sh.getMaxRows();
+  sh.getBandings().forEach(function (b) { b.remove(); });
+  var vse = sh.getRange(1, 1, max, n);
+  vse.setFontFamily('Arial').setFontSize(10).setVerticalAlignment('middle').setFontColor(B.INK).setBackground(null);
+  sh.getRange(1, 1, max, n).applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, true, false)
+    .setHeaderRowColor(vstup ? B.VSTUP_HLAV : B.INK).setFirstRowColor(B.BILA).setSecondRowColor('#f7f7f5');
+  sh.getRange(1, 1, 1, n).setFontColor(vstup ? B.INK : B.BILA).setFontWeight('bold').setFontSize(10)
+    .setVerticalAlignment('middle').setWrap(true);
+  sh.setRowHeight(1, 34);
+  sh.setFrozenRows(1);
+}
+
+function start_(ss, listy) {
+  var sh = listy['Start'] || ss.insertSheet('Start', 0);
+  sh.clear(); sh.getRange('A1:H60').breakApart();
+  sh.setHiddenGridlines(true);
+  sh.getRange('A1:H60').setFontFamily('Arial').setFontColor(B.INK).setVerticalAlignment('middle');
+  sirky_(sh, [24, 190, 190, 190, 190, 24]);
+
+  var pocet = function (nazev) { var s = listy[nazev]; return s ? radky_(hodnoty_(s)).rows.length : 0; };
+  var kustodu = pocet(SH.PREHLED), nez = pocet(SH.NEZNAMI), zm = pocet(SH.ZMENY);
+  var nastaveni = {};
+  if (listy[SH.PRAVIDLA]) hodnoty_(listy[SH.PRAVIDLA]).forEach(function (r) { nastaveni[String(r[0]).trim()] = r[1]; });
+  var posl = nastaveni['Naposledy přepočteno'];
+  var poslText = posl instanceof Date ? Utilities.formatDate(posl, tz_(ss), 'd. M. HH:mm') : '–';
+
+  sh.getRange('B2').setValue('ODZNAKY KUSTODŮ').setFontSize(22).setFontWeight('bold');
+  sh.getRange('B3').setValue('Signal Space · body se počítají samy, ty jen kontroluješ a přepisuješ odznaky v Sinch')
+    .setFontColor(B.SEDA).setFontSize(10);
+  sh.setRowHeight(2, 40);
+
+  // Dlaždice
+  var dl = [
+    ['KUSTODŮ', kustodu, 'aktivních v Přehledu', null],
+    ['KE KONTROLE', nez, 'záznamů v listu Neznámí', nez ? B.MINUS : null],
+    ['PŘEPSAT V SINCH', zm, 'změn odznaků', zm ? B.POZOR : null],
+    ['PŘEPOČTENO', poslText, 'automaticky denně v 5:00', null]
+  ];
+  dl.forEach(function (d, i) {
+    var c = 2 + i, bg = d[3] || B.PAPIR;
+    sh.getRange(5, c).setValue(d[0]).setFontSize(9).setFontWeight('bold').setFontColor(B.SEDA);
+    sh.getRange(6, c).setValue(d[1]).setFontSize(i === 3 ? 18 : 28).setFontWeight('bold').setHorizontalAlignment('left');
+    sh.getRange(7, c).setValue(d[2]).setFontSize(9).setFontColor(B.SEDA);
+    sh.getRange(5, c, 3, 1).setBackground(bg);
+  });
+  sh.getRange('B5:E7').setBorder(true, true, true, true, true, false, B.BILA, SpreadsheetApp.BorderStyle.SOLID_THICK);
+  sh.setRowHeight(6, 48);
+
+  // Kde co najdu
+  sekce_(sh, 9, 'KDE CO NAJDU');
+  var mapa = [
+    [SH.PREHLED, 'Levely a body všech kustodů. Žluté sloupce „v Sinchu“ vyplňuješ ty.', 'skript + ty'],
+    [SH.ZMENY, 'Komu přepsat odznak v Sinch a na jaký level.', 'skript'],
+    [SH.NEZNAMI, 'Co skript nedokázal přiřadit a proč.', 'skript'],
+    [SH.LOG, 'Každý bod: komu, kolik, za co a kdy.', 'skript'],
+    [SH.DOCHAZKA, 'Směny ze Sinch: kdo byl, kdo přišel pozdě, kdo nepřišel.', 'skript (Sinch API)'],
+    [SH.LIDE, 'Sinch ID, jméno, e-mail pro test, nástup a odchod.', 'ty'],
+    [SH.PRAVIDLA, 'Kolik bodů za co, levely a měsíční strop.', 'ty'],
+    ['Formuláře (IN_…)', 'Odpovědi z formulářů. Skryté: Zobrazit → Skryté listy.', 'formuláře']
+  ];
+  sh.getRange(10, 2, 1, 4).setValues([['List', 'K čemu je', '', 'Kdo do něj píše']])
+    .setFontWeight('bold').setFontSize(9).setFontColor(B.SEDA);
+  mapa.forEach(function (m, i) {
+    var r = 11 + i, cil = listy[m[0]];
+    var odkaz = SpreadsheetApp.newRichTextValue().setText(m[0] + (cil ? '  →' : ''));
+    if (cil) odkaz.setLinkUrl('#gid=' + cil.getSheetId());
+    sh.getRange(r, 2).setRichTextValue(odkaz.build()).setFontWeight('bold');
+    sh.getRange(r, 3, 1, 2).merge().setValue(m[1]).setWrap(true);
+    sh.getRange(r, 5).setValue(m[2]).setFontColor(B.SEDA);
+    if (m[2].indexOf('ty') === 0 || m[2].indexOf('+ ty') > -1) sh.getRange(r, 5).setBackground(B.VSTUP);
+    sh.setRowHeight(r, 30);
+  });
+  sh.getRange(11, 2, mapa.length, 4).setBorder(null, null, true, null, null, true, B.CARA, SpreadsheetApp.BorderStyle.SOLID);
+
+  // Měsíční postup
+  var r0 = 11 + mapa.length + 1;
+  sekce_(sh, r0, 'JEDNOU ZA MĚSÍC');
+  [
+    '1. Do konce měsíce uzavři v Sinch všechny směny a nastav stav (přítomen, pozdě, nepřišel, omluven).',
+    '2. 2. den v měsíci se docházka stáhne sama. Ručně: menu Odznaky → 1. Stáhnout docházku.',
+    '3. Otevři Neznámí a vyřeš, co skript nepřiřadil.',
+    '4. Otevři Změnit v Sinchu, přepiš odznaky v Sinch a nový stav zapiš do žlutých sloupců v Přehledu.'
+  ].forEach(function (t, i) {
+    sh.getRange(r0 + 1 + i, 2, 1, 4).merge().setValue(t).setWrap(true);
+    sh.setRowHeight(r0 + 1 + i, 26);
+  });
+
+  // Barvy
+  var r1 = r0 + 6;
+  sekce_(sh, r1, 'CO ZNAMENAJÍ BARVY');
+  [['Level 0', B.L0], ['Level 1 · bronz', B.L1], ['Level 2 · stříbro', B.L2], ['Level 3 · zlato', B.L3]].forEach(function (x, i) {
+    sh.getRange(r1 + 1, 2 + i).setValue(x[0]).setBackground(x[1]).setHorizontalAlignment('center').setFontWeight('bold');
+  });
+  [['Žlutá = sem píšeš ty', B.VSTUP], ['Zelená = plus body', B.PLUS], ['Oranžová = pozdě / ke změně', B.POZOR], ['Červená = mínus / nepřišel', B.MINUS]].forEach(function (x, i) {
+    sh.getRange(r1 + 2, 2 + i).setValue(x[0]).setBackground(x[1]).setHorizontalAlignment('center').setFontSize(9);
+  });
+  sh.getRange(r1 + 1, 2, 2, 4).setBorder(true, true, true, true, true, true, B.BILA, SpreadsheetApp.BorderStyle.SOLID_THICK);
+  sh.setRowHeights(r1 + 1, 2, 30);
+}
+
+function sekce_(sh, r, text) {
+  sh.getRange(r, 2).setValue(text).setFontSize(11).setFontWeight('bold');
+  sh.getRange(r, 2, 1, 4).setBorder(null, null, true, null, null, null, B.INK, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  sh.setRowHeight(r, 30);
 }
 
 // ---------------------------------------------------------------- FORMULÁŘE

@@ -18,6 +18,6 @@ const r=ctx.spocitej(v);
 const s=x=>x instanceof Date?x.toISOString().slice(0,10):x;
 fs.writeFileSync(path.join(__dirname,'vysledek.json'),JSON.stringify({log:r.log.map(x=>x.map(s)),neznami:r.neznami.map(x=>x.map(s)),prehled:r.prehled,zmeny:r.zmeny},null,1));
 console.log('log',r.log.length,'neznámí',r.neznami.length,'změny',r.zmeny.length);
-console.table(r.prehled.slice(1).map(x=>({id:x[0],jmeno:x[1],Zn:x[2]+'/L'+x[3],Akt:x[4]+'/L'+x[5],Rec:x[6]+'/L'+x[7]})));
+console.table(r.prehled.slice(1).map(x=>({jmeno:x[0],Zn:x[4]+'/L'+x[1],Akt:x[5]+'/L'+x[2],Rec:x[6]+'/L'+x[3],id:x[10]})));
 console.log(r.neznami.map(x=>x.map(s).join(' | ')).join('\n'));
 const zdroje={};r.log.forEach(x=>zdroje[x[4]]=(zdroje[x[4]]||0)+1);console.log(zdroje);
