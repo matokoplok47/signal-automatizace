@@ -572,7 +572,8 @@ function tabulka_(data, hlavicka) {
   return [];
 }
 
-function oznam_(t) { Logger.log(t); try { SpreadsheetApp.getUi().alert(t); } catch (e) { } }
+// Toast vpravo dole v tabulce: nečeká na kliknutí, takže běh z editoru se hned ukončí.
+function oznam_(t) { Logger.log(t); try { SpreadsheetApp.getActive().toast(t, 'Odznaky', 10); } catch (e) { } }
 function tz_(ss) { var t = ''; try { t = ss.getSpreadsheetTimeZone(); } catch (e) { } return t || 'Europe/Prague'; }
 function hodnoty_(sh) { return sh && sh.getLastRow() > 0 ? sh.getDataRange().getValues() : []; }
 
