@@ -574,7 +574,9 @@ function tabulka_(data, hlavicka) {
 
 // Toast vpravo dole v tabulce: nečeká na kliknutí, takže běh z editoru se hned ukončí.
 function oznam_(t) { Logger.log(t); try { SpreadsheetApp.getActive().toast(t, 'Odznaky', 10); } catch (e) { } }
-function tz_(ss) { var t = ''; try { t = ss.getSpreadsheetTimeZone(); } catch (e) { } return t || 'Europe/Prague'; }
+// Vždy pražský čas. Časové pásmo tabulky může být nastavené jinak (např. tabulka nahraná z .xlsx má pásmo účtu)
+// a pak by se odpolední směny počítaly jako ranní.
+function tz_(ss) { return 'Europe/Prague'; }
 function hodnoty_(sh) { return sh && sh.getLastRow() > 0 ? sh.getDataRange().getValues() : []; }
 
 function zapis_(sh, rows, sirka) {
